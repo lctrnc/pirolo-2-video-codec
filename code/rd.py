@@ -1,4 +1,4 @@
-# Encodes each clip at several qualities with the four codecs and measures size and PSNR. Needs ./pirolo, ./x4 (x264_reference.cpp) and ffmpeg with x265 and SVT-AV1.
+# Encodes each clip at several qualities with the four codecs and measures size and PSNR. Needs ./pir, ./x4 (x264_reference.cpp) and ffmpeg with x265 and SVT-AV1.
 import numpy as np,subprocess as sp,sys,os,json,math,tempfile
 from concurrent.futures import ThreadPoolExecutor
 from scipy.interpolate import PchipInterpolator as P
@@ -8,7 +8,7 @@ def medir(a,b,W,H):
     L=W*H;a=a.reshape(-1,L*3//2);b=b.reshape(-1,L*3//2);assert a.shape==b.shape,(a.shape,b.shape)
     m=lambda s:10*np.log10(65025/max(np.mean([((x[s].astype(np.int32)-y[s])**2).mean() for x,y in zip(a,b)]),1e-9))
     y,u,v=m(slice(0,L)),m(slice(L,L*5//4)),m(slice(L*5//4,None));return y,(6*y+u+v)/8
-def corre(cod,cl,q,exe='./pirolo',env={}):
+def corre(cod,cl,q,exe='./pir',env={}):
     f,W,H,n=C[cl];d=tempfile.mkdtemp();src=d+'/s.yuv';F=W*H*3//2
     with open(f,'rb') as g:raw=g.read(F*n)
     open(src,'wb').write(raw);n=len(raw)//F;o=d+'/o.yuv'

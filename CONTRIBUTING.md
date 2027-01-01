@@ -1,4 +1,4 @@
-# Contributing to Pirolo 2.0
+# Contributing to PIR
 
 Contributions are welcome: bug reports, measurements, ports and code.
 
@@ -8,7 +8,7 @@ Contributions are welcome: bug reports, measurements, ports and code.
 4. Do not copy code from GPL projects such as x264. Ideas may be described and cited, with their origin and any patent you know of.
 
 ## Contributor terms
-Pirolo 2.0 is distributed under PolyForm Noncommercial 1.0.0, and the author also offers commercial licenses. By submitting a contribution you state that:
+PIR is distributed under PolyForm Noncommercial 1.0.0, and the author also offers commercial licenses. By submitting a contribution you state that:
 
 - you wrote it, or have the right to submit it;
 - you keep your copyright;

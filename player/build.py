@@ -1,8 +1,8 @@
 # Builds the browser player. Run inside player/:  pip install ziglang ; python3 build.py
-# 1) code/pirolo2.cpp -> dec.wasm   2) dec.wasm + template.html -> one self-contained page
+# 1) code/pir.cpp -> dec.wasm   2) dec.wasm + template.html -> one self-contained page
 import json,os
 import base64,gzip,subprocess as sp,sys
-s=open('../code/pirolo2.cpp').read()
+s=open('../code/pir.cpp').read()
 s='#define SIN_TRAMOS\n'+s
 s=s.replace('#include <unistd.h>\n#include <sys/wait.h>','''struct MF{std::vector<unsigned char>*b;size_t p;};static std::vector<unsigned char> g_in,g_out;
 static MF*mfopen(const char*,const char*m){return new MF{m[0]=='r'?&g_in:&g_out,0};}
@@ -25,7 +25,7 @@ static int mfclose(MF*f){delete f;return 0;}
 #define write(a,b,c) 0
 #define close(x) 0
 #define fseeko(a,b,c) 0
-extern "C" __attribute__((import_module("pirolo"),import_name("cuadro"))) void js_cuadro(const unsigned char*,int);
+extern "C" __attribute__((import_module("pir"),import_name("cuadro"))) void js_cuadro(const unsigned char*,int);
 #define setenv(a,b,c) 0
 ''')
 a='for(auto&x:sal)fwrite(x.data(),1,x.size(),f);';assert s.count(a)==1;s=s.replace(a,'for(auto&x:sal){js_cuadro(x.data(),x.size());vector<u8>().swap(x);}')
@@ -42,4 +42,4 @@ def arma(o,p2,nom,pie,h264=None,hpeso=0,son=None):
     D=dict(wasm=b(gzip.compress(L('dec.wasm'),9)),p2=b(L(p2)) if p2 else None,nom=nom,pie=pie,h264=b(L(h264)) if h264 else None,hpeso=hpeso,son=b(L(son)) if son else None)
     open(o,'w').write(open('template.html').read().replace('@@DATOS@@',json.dumps(D,ensure_ascii=False).replace('</','<\\/')));print(o,os.path.getsize(o)/1e6,'MB')
 
-if __name__=="__main__":arma('Reproductor_Pirolo.html',None,'','Pirolo 2.0 v1.0')
+if __name__=="__main__":arma('PIR_player.html',None,'','PIR v1.0')

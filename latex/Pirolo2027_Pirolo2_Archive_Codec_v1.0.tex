@@ -1,0 +1,370 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{lmodern}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{amsmath,booktabs,graphicx,tabularx,xcolor,fancyhdr,caption,microtype,setspace}
+\definecolor{mainblue}{RGB}{40,75,110}
+\usepackage[colorlinks=true,linkcolor=mainblue,citecolor=mainblue,urlcolor=mainblue,pdftitle={Pirolo 2.0: An Experimental Archive Video Codec with Automatic Look-Ahead Cleaning},pdfauthor={Andres Sebastian Pirolo}]{hyperref}
+\setstretch{1.04}\setlength{\parskip}{5pt}\setlength{\parindent}{0pt}
+\usepackage{titlesec}\titleformat{\section}{\Large\bfseries\color{mainblue}}{\thesection.}{.5em}{}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}\renewcommand{\footrulewidth}{0.3pt}
+\fancyfoot[L]{\footnotesize\color{gray}Andrés Sebastián Pirolo (2027)}\fancyfoot[R]{\footnotesize\color{gray}v1.0 $\cdot$ CC BY-NC-ND 4.0 $\cdot$ \thepage}
+\usepackage{algorithm,algpseudocode,listings,placeins}
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}\algrenewcommand\algorithmiccomment[1]{\hfill{\color{gray}#1}}
+\lstset{language=C++,basicstyle=\ttfamily\footnotesize,commentstyle=\color{gray},keywordstyle=\color{mainblue}\bfseries,columns=fullflexible,keepspaces=true,frame=single,rulecolor=\color{gray!40},framesep=5pt,xleftmargin=6pt,xrightmargin=6pt,showstringspaces=false,aboveskip=8pt,belowskip=8pt,morekeywords={uint32_t,uint64_t,int64_t,u8,vector}}
+\begin{document}
+\begin{center}{\Huge\bfseries\color{mainblue}Pirolo 2.0\par}\vspace{.25cm}{\Large\color{mainblue}An Experimental Archive Video Codec\\with Automatic Look-Ahead Cleaning\par}\vspace{.4cm}
+{\large\bfseries Andrés Sebastián Pirolo\par}ORCID: \href{https://orcid.org/0009-0004-3899-1222}{0009-0004-3899-1222}\\Version 1.0 (preprint)\\January 1, 2027\end{center}
+\begin{center}\textbf{\color{mainblue}Abstract}\end{center}
+Pirolo 2.0 is an experimental video codec for storage, where encoding may be slow and playback must be fast. It is a single C++17 program written from scratch. It combines well-known block-based tools with a context-mixing entropy coder derived from the author's lossless compressor, and its encoder tries several strengths of temporal cleaning and several coding orders and keeps the best for each video. With the size of H.264 (x264 \emph{slow}) set to 100 at equal luma PSNR, it needed 57 on average over seven short clips used during development, against 75 for H.265 (x265 \emph{slow}) and 47 for AV1 (SVT-AV1 preset 4). On two phone recordings that were not used for tuning the figures were 50, 62 and 47, in the same order. A complete 60-second animated scene with action at $1920\times818$ took 9.78~MB with the fast setting, at 41.2~dB; x264 \emph{slow} gave 37.72~dB in the same space. A player written for the web browser decodes the file in the reader's own device. Pirolo 2.0 was smaller than H.264 in every test and smaller than H.265 in eight of the nine short clips. In the complete scene it was slightly larger than H.265, and on average it remains behind AV1. The samples are few, and quality was measured with PSNR.
+
+\textbf{Keywords:} video compression; archive codec; temporal filtering; context mixing; film grain; HEVC; AV1.\par
+\textbf{Licensing:} manuscript CC BY-NC-ND 4.0; code and data PolyForm Noncommercial 1.0.0.
+
+\section{Introduction}
+The author's earlier codec, VLL, spends data to save time \cite{vll}. This work studies the opposite case. A video that is stored once and watched many times can take minutes to encode if it becomes smaller. The aim is to learn how close a small independent codec can come to H.265 \cite{hevc} and AV1 \cite{av1}, and which parts matter.
+
+Most of the coding tools used here have precedents in standards, papers or patents. Table~\ref{o} states the origin of each one. What we report is a working combination, two automatic choices made by the encoder, and measurements that include the cases where the codec loses.
+
+\section{Method}
+This section describes the tools. Section~\ref{m} gives their mathematics, and Section~\ref{a} the algorithms and parts of the code.
+
+\textbf{Structure.} Frames in YUV 4:2:0 with 8 bits per sample are coded in hierarchical groups of 16 or 32. Blocks go from $64\times64$ to $8\times8$. Each block may be skipped, merged with neighbouring motion, given its own motion with quarter-sample precision, split into two rectangles or predicted from its own frame. Up to four references are available. The prediction may mix two references with equal or 5:3 weights and blend with the motion of its neighbours. The format also admits rotation and zoom per block, but the encoder leaves them off by default because they saved almost nothing in our tests.
+
+\textbf{Interpolation.} The filters come from a cardinal sine with a cosine window. All tables that affect decoding are stored as integers, so that every machine rebuilds the same pictures.
+
+\textbf{Change of light.} One extra reference is a copy of an earlier picture whose luma has been multiplied by a gain and shifted. Each block decides whether to use it. In version 0.5, replacing the reference by its corrected copy made the storm clip 10\% larger, whereas offering it as an additional choice made it 18\% smaller, at nearly the same PSNR in both cases.
+
+\textbf{Screens.} When many blocks repeat exactly, the encoder enables copying from the decoded part of the same frame and coding residuals without a transform.
+
+\textbf{Entropy coding.} Every binary decision is predicted by up to six adaptive contexts mixed in the logistic domain, with integer arithmetic only, and followed by an arithmetic coder. The mixer follows the design of the author's compressor NIB \cite{nib}.
+
+\textbf{Look-ahead cleaning.} The first picture and the last one of each group serve as references for many others. Before coding them, the encoder averages each block with the matching blocks of neighbouring frames, following the motion. If the scene is still, the average has less noise than any single frame, and the pictures that depend on it cost almost nothing. SVT-AV1 also filters its references in time, and we noticed the importance of its strength by comparing frame by frame. A strong average helps still scenes and damages those with flashes. The encoder therefore codes the first 33 frames with five settings and estimates the local exchange between size and PSNR from a sixth run. It keeps the setting with the best balance.
+
+\textbf{Quality of each block.} Blocks that many later frames copy receive more quality, following the macroblock tree of x264 \cite{mbtree}.
+
+\textbf{Coding order.} A group can be coded forwards, backwards, or from a picture in the middle towards both ends. The encoder compares the three on the same frames, up to 97, and keeps the best. Two bytes and one bit in the header tell the decoder which one was used.
+
+\textbf{Restoration.} A long filter acts across block borders in smooth areas, where squares are most visible at low rates, and a linear restoration filter is adjusted for each frame. Finally, a table of 64 small corrections, indexed by the local shape around each sample, is computed by the encoder every 32 frames and sent when it pays for itself.
+
+\textbf{Synthetic noise.} Cleaning removes noise that viewers may miss. The encoder measures how much variation was lost in smooth areas, for eight levels of brightness, and stores it in nine bytes. The decoder can add similar noise when the video is shown. The noise never enters the references, and it is off by default because it lowers PSNR. AV1 has a richer tool for this purpose \cite{grain}. No synthetic noise was used in any codec in the comparison below.
+
+\textbf{Segments.} Long videos are cut at scene changes into segments of at most 48 frames. Each one is an independent stream, and an index at the start of the file gives its length. Segments can be encoded and decoded in parallel, and a player can jump to any of them. A brief flash is not taken as a change of scene, because the pictures after it resemble those before it.
+
+\section{Mathematical formulation}\label{m}
+All the formulas below were taken from the source code. The integer tables of the decoder are rounded versions of the real expressions. The script \texttt{check\_tables.py} compares them entry by entry.
+
+\textbf{Cost.} Every choice of the encoder minimises
+\begin{equation}J=D+\lambda R,\qquad \lambda=\beta_\ell\,2^{(\mathrm{QP}-12)/3},\label{eq:J}\end{equation}
+where $D$ is the sum of squared errors in luma and chroma, $R$ is the estimated number of bits and $\ell$ is the level of the frame in the hierarchy: 0 for the first picture coded, 1 for the last one of each group, and 2 or more for those in between. The factors are $\beta=0.65\,(0.50,\,0.55,\,0.62,\,0.68,\,0.80)$. If $Q$ is the quality asked by the user, each level uses
+\begin{equation}\mathrm{QP}_\ell=Q+4+\tfrac12(o_\ell-4),\qquad o=(-6,0,2,3,4).\end{equation}
+
+\textbf{Transform and quantisation.} For a residual block $X$ of $n\times n$ samples, $n\in\{4,8,16,32\}$,
+\begin{equation}C=2^{-16}M_nXM_n^{\top},\qquad M_n[k,i]=\Big\lfloor 1024\,c_k\cos\tfrac{\pi(2i+1)k}{2n}\Big\rceil,\quad c_0=\sqrt{1/n},\; c_{k>0}=\sqrt{2/n}.\end{equation}
+The quantisation step doubles every six units, $\Delta=2^{(\mathrm{QP}-4)/6}$, from an integer table that departs less than 0.8\% from that law. With $a_i=|C_i|/16\Delta$, the level of each coefficient is
+\begin{equation}v_i=\arg\min_{v}\;(a_i-v)^2\Delta^2+\lambda\,r(v\mid \mathrm{ctx}_i),\qquad v\in\{\lfloor a_i\rceil,\lfloor a_i\rceil-1,0\},\end{equation}
+where $r$ is a table of bits learned from the frames already coded and zero is tried only when $\lfloor a_i\rceil\le2$. The position of the last non-zero coefficient is chosen in the same pass.
+
+\textbf{Interpolation.} For a displacement with fractional part $f$, the tap $i$ of a filter of length $n$ (8 in luma, 4 in chroma) is proportional to
+\begin{equation}h_f[i]\propto\frac{\sin\pi x}{\pi x}\cos\frac{\pi x}{n},\qquad x=i-(n/2-1)-f,\end{equation}
+rounded so that the taps add up to 64.
+
+\textbf{Blending.} With references $A$ and $B$, the prediction is $P=(w_0A+w_1B)/8$, $(w_0,w_1)\in\{(4,4),(5,3),(3,5)\}$. Near the left and upper borders, at a distance of $i$ samples, it may be mixed with the prediction $P'$ obtained with the motion of the neighbour:
+\begin{equation}P\leftarrow g_iP+(1-g_i)P',\qquad g_i=\tfrac12+\tfrac12\sin\!\Big(\frac{\pi}{2}\,\frac{i+\frac12}{m}\Big),\quad 0\le i<m.\end{equation}
+
+\textbf{Change of light.} Let $\mu_r,\sigma_r$ and $\mu_t,\sigma_t$ be the mean and the deviation of the luma in a reference and in the current frame. The extra reference is
+\begin{equation}r'=\alpha r+b,\qquad \alpha=\sigma_t/\sigma_r,\quad b=\mu_t-\alpha\mu_r,\end{equation}
+with $\alpha$ in steps of $1/64$ between $1/2$ and $2$. A pure shift, $\alpha=1$, is also tried. The picture is added only if it lowers the mean absolute difference by more than 3\%.
+
+\textbf{Look-ahead cleaning.} Let $c$ be the frame that will be coded, $r_f$ a neighbour at a distance of at most $T$ frames, and $u_{f,k}$ the motion found for the block $k$. With $d=c(x)-r_f(x+u_{f,k})$ and $e_{f,k}$ the mean of $d^2$ in the $8\times8$ block,
+\begin{equation}\begin{aligned}\hat c(x)&=\frac{w_c\,c(x)+\sum_f p_f(x)\,r_f(x+u_{f,k})}{w_c+\sum_f p_f(x)},\\[4pt] p_f(x)&=\exp\!\Big(\!-\frac{\max(0,\,e_{f,k}-\sigma^2)}{\varphi\,\sigma^2}\Big)\,\exp\!\Big(\!-\frac{d^2}{\rho\,\sigma^2+4}\Big).\end{aligned}\label{eq:clean}\end{equation}
+The first factor discards blocks that do not match, and the second one discards single samples. The noise level $\sigma^2$ is the lower quartile of $e_{f,k}$ over the two adjacent frames, limited to $[0.3,60]$. Table~\ref{tab:set} lists the five settings that the encoder tries.
+
+\begin{table}[ht]\centering\small\caption{Settings of the look-ahead cleaning. $G$ is the length of the group.}\label{tab:set}
+\begin{tabular}{@{}lrrrrr@{}}\toprule Setting&$\rho$&$\varphi$&$T$&$w_c$&$G$\\\midrule
+0, moderate&8&8&16&1&16\\1, strong&100&30&16&0.3&16\\2, strongest&100&100&30&0.3&16\\3, light&4&3&6&1&16\\4, strong, long group&100&30&16&0.3&32\\\bottomrule\end{tabular}\end{table}
+
+\textbf{Choice of setting.} The trial $z$ produces $B_z$ bytes and a quality of $q_z$~dB. A sixth trial repeats setting 0 with QP four units higher, which gives the local price of one decibel in this video:
+\begin{equation}\pi=\frac{\ln B_0-\ln B_5}{q_0-q_5}\ \text{limited to}\ [0.1,1],\qquad z^{*}=\arg\min_{z\le4}\;\ln B_z-\pi q_z.\label{eq:price}\end{equation}
+The same expression decides among the three coding orders.
+
+\textbf{Reuse tree.} A block that many later frames copy deserves more quality. Going through the frames in reverse coding order, a block with intra cost $I$ and inter cost $C<I$ passes to the blocks that it copies
+\begin{equation}S\leftarrow S+(I+S_{\text{block}})\,(1-C/I),\qquad \Delta\mathrm{QP}=-2\,\overline{\log_2(1+S/I)},\end{equation}
+in proportion to the overlapped area. This is the method of x264 \cite{mbtree}, applied to both references of our hierarchy.
+
+\textbf{Entropy coding.} A binary decision has $n\le6$ contexts, each one with a probability $p_i$ that the bit is 1. They are mixed in the logistic domain \cite{paq}:
+\begin{equation}x_i=\ln\frac{p_i}{1-p_i},\qquad p=\frac{1}{1+e^{-s}},\quad s=\sum_i w_ix_i.\label{eq:mix}\end{equation}
+A second table, indexed by the set of weights and by $s$ in 33 steps, gives a corrected $p_a$ by linear interpolation, and the coder uses $(p+p_a)/2$. Once the bit $y$ is known,
+\begin{equation}w_i\leftarrow w_i+\tfrac1{256}(y-p)\,x_i,\qquad p_i\leftarrow p_i+\frac{y-p_i}{k_i+1.6},\label{eq:learn}\end{equation}
+where $k_i$ counts the uses of the context and stops at 120 for the first one and at 60 for the others. The coder keeps an interval $[a,b]$ of 32 bits and splits it at $a+\lfloor(b-a)p\rfloor$.
+
+\textbf{Restoration.} The linear filter adds to each sample a sum over symmetric pairs of neighbours,
+\begin{equation}\hat x=x+\sum_{q}c_q\,(x_{+q}+x_{-q}-2x),\end{equation}
+with 12 coefficients for each of four classes of activity in luma and 6 in chroma. They solve $(A+\varepsilon\mathbf 1)c=v$, the regularised normal equations between the decoded and the original frame. The final table has 64 entries. If $\bar x$ is the mean of the four nearest samples and $\delta=\mathrm{clip}(x-\bar x,-7,8)$,
+\begin{equation}\hat x=x+T[k],\qquad k=16\lfloor x/64\rfloor+\delta+7,\qquad T[k]=\mathrm{clip}\big(\lfloor s_k/n_k\rceil,\,\pm(1+|\delta|)\big),\label{eq:lut}\end{equation}
+where $s_k$ is the sum of the errors and $n_k$ the number of samples in the cell. It reduces the squared error by $\sum_k(2T_ks_k-T_k^2n_k)$, and it is sent when that gain is worth its bits.
+
+\textbf{Scene changes.} Let $D(s,t)$ be the mean absolute difference between two frames reduced 16 times, and $d_t=D(t,t-1)$. A segment starts at $t$ if
+\begin{equation}d_t>8,\quad d_t>2.5\,\bar d,\quad d_t>1.4\max_{0<|j|\le3}d_{t+j}\quad\text{and}\quad \min_{1\le j\le4}D(t+j,t-1)>\tfrac12d_t,\end{equation}
+with $\bar d$ the mean of the six values on each side. The last condition rejects flashes.
+
+\textbf{Synthetic noise.} For each of eight bands of brightness, the file stores the deviation $s_j=\sqrt{\mathrm{median}(V_{\text{source}}-V_{\text{decoded}})}$, where $V$ is the variance of smooth $8\times8$ blocks, and the correlation between adjacent samples.
+
+\textbf{Comparison of codecs.} Quality is $\mathrm{PSNR}=10\log_{10}(255^2/\mathrm{MSE})$, with the error of the luma averaged over the whole clip. The size relative to H.264 is the mean distance between the two curves of rate against quality \cite{bd}, interpolated with monotone cubics over the common range $[q_1,q_2]$:
+\begin{equation}100\,\exp\!\bigg(\frac{1}{q_2-q_1}\int_{q_1}^{q_2}\big(\ln R(q)-\ln R_{\text{H.264}}(q)\big)\,dq\bigg).\end{equation}
+
+
+\section{Algorithms and code}\label{a}
+\textbf{Encoding of a segment.} Algorithm~\ref{al:seg} summarises the encoder. The decoder follows lines \ref{l:loop} to \ref{l:end}, except the cleaning, with the same functions. It reads each decision instead of taking it, so both sides rebuild the same pictures.
+
+\begin{algorithm}[ht]\small\caption{Encoding of one segment}\label{al:seg}
+\begin{algorithmic}[1]
+\Require frames $F_1\dots F_N$, quality $Q$
+\State $(\rho,\varphi,T,w_c,G)\gets$ best setting of Table~\ref{tab:set} \Comment{Algorithm~\ref{al:sel}}
+\State choose the coding order; if it is backwards, reverse the frames
+\State list the frames by levels, from the first picture coded \Comment{Listing~\ref{ls:ord}}
+\State compute $\Delta\mathrm{QP}$ of every block with the reuse tree
+\For{each frame $t$ of the list, with its level $\ell$}\label{l:loop}
+  \State references $\gets$ nearest past and future frames already coded, and one or two more
+  \State \textbf{if} $\ell\le1$ \textbf{then} replace $F_t$ by its cleaned version \Comment{Algorithm~\ref{al:cle}}
+  \State add a light-corrected reference if it helps
+  \For{each square of $64\times64$}
+    \State find the best partition and the best mode of each block \Comment{Algorithm~\ref{al:dec}}
+    \State write modes, motion and coefficients with the entropy coder \Comment{Listing~\ref{ls:bit}}
+  \EndFor
+  \State smooth the block borders; fit and apply the linear restoration filter
+  \State keep the picture as a reference while the rules may need it
+\EndFor
+\State for every 32 frames, fit the table of 64 corrections and send it if it pays for itself\label{l:end}
+\end{algorithmic}\end{algorithm}
+
+\begin{algorithm}[ht]\small\caption{Look-ahead cleaning of frame $c$}\label{al:cle}
+\begin{algorithmic}[1]
+\For{each neighbour $r_f$ at a distance of up to $T$ frames, past or future}
+  \State for each $16\times16$ block, search the motion $u$ that minimises the absolute difference
+  \State for each $8\times8$ part $k$, store the mean squared difference $e_{f,k}$
+\EndFor
+\State $\sigma^2\gets$ lower quartile of $e_{f,k}$ in the adjacent frames, limited to $[0.3,60]$
+\State $A\gets w_c\,c$;\quad $Z\gets w_c$
+\For{each neighbour $f$ and each part $k$}
+  \State $\omega\gets\exp(-\max(0,e_{f,k}-\sigma^2)/\varphi\sigma^2)$;\quad \textbf{if} $\omega<0.02$ \textbf{then} skip this part
+  \For{each sample $x$, in luma and chroma}
+    \State $d\gets c(x)-r_f(x+u)$;\quad $p\gets\omega\exp(-d^2/(\rho\sigma^2+4))$
+    \State $A(x)\gets A(x)+p\,r_f(x+u)$;\quad $Z(x)\gets Z(x)+p$
+  \EndFor
+\EndFor
+\State \Return $A/Z$
+\end{algorithmic}\end{algorithm}
+
+\textbf{File format.} Table~\ref{tab:fmt} describes the \texttt{.pir} file. Numbers are little-endian. The list of segments comes before the data, so a player can start anywhere.
+
+\begin{table}[!ht]\centering\small\caption{Layout of a \texttt{.pir} file.}\label{tab:fmt}
+\begin{tabular}{@{}lll@{}}\toprule Part&Bytes&Content\\\midrule
+File header&1, 1&letter \texttt{P}, version 10\\&2, 2&width, height\\&4, 4&frames per second $\times1000$, number of segments\\\midrule
+Index, per segment&2, 4&frames, bytes\\\midrule
+Segment header&1, 1&letter \texttt{P}, version 9\\&2, 2&width, height\\&1, 3&quality $Q$, number of frames\\&1&length of the group, and one bit for the backward order\\&2&position of the first picture coded\\&9&synthetic noise: eight deviations and a correlation\\\midrule
+Segment data&rest&one arithmetic code for all the decisions\\\bottomrule\end{tabular}\end{table}
+
+\begin{algorithm}[ht]\small\caption{Choice of the cleaning and of the coding order}\label{al:sel}
+\begin{algorithmic}[1]
+\State code the first 33 frames with the settings $z=0\dots4$, without the slowest tools, giving $(B_z,q_z)$
+\State code them again with setting 0 and $Q+4$, giving $(B_5,q_5)$
+\State $\pi\gets(\ln B_0-\ln B_5)/(q_0-q_5)$, limited to $[0.1,1]$
+\State $z^*\gets\arg\min_z\ln B_z-\pi q_z$, with a small preference for setting 0
+\For{each order: forwards, backwards, from the middle}
+  \State code up to 97 frames with setting $z^*$ and compute $\ln B-\pi q$
+\EndFor
+\State \Return $z^*$ and the order with the lowest value
+\end{algorithmic}\end{algorithm}
+
+\begin{algorithm}[ht]\small\caption{Decision for one block of side $s$}\label{al:dec}
+\begin{algorithmic}[1]
+\Function{Decide}{block}
+  \State test up to five inherited motions, with and without residual
+  \If{the best of them still needs a residual}
+    \State search the motion in each reference: steps of 16 to 1 samples, then $\frac12$ and $\frac14$
+    \State refine the two vectors together and test the weights 4:4, 5:3 and 3:5
+    \State test two rectangles, in both directions
+  \EndIf
+  \State test the blending with the neighbours' motion
+  \State if the error is still high, test the 35 modes of prediction inside the frame
+  \State $J\gets$ lowest cost found, by equation~(\ref{eq:J})
+  \If{$s>8$ and the block is not already cheap}
+    \State $J'\gets\lambda+\sum$ \Call{Decide}{quarter}, leaving as soon as it exceeds $J$
+  \EndIf
+  \State \Return the better of the whole block and its four quarters
+\EndFunction
+\end{algorithmic}\end{algorithm}
+
+\textbf{Order of the frames.} Listing~\ref{ls:ord} builds the hierarchy. The variable \texttt{anc} is the position of the first picture coded. With \texttt{anc}${}=0$ the order is the usual one, and with a position in the middle the two loops grow towards both ends. Coding backwards needs no other change: the encoder reverses the list of frames, and the decoder reverses its output.
+
+\begin{lstlisting}[caption={Hierarchical order from any starting picture.},label=ls:ord,float=ht]
+void orden(int a, int b, int n, vector<Paso>& o) {
+  if (b - a < 2) return;
+  int m = (a + b) / 2;
+  o.push_back({m, n});                       // frame m, level n
+  orden(a, m, n + 1, o);
+  orden(m, b, n + 1, o);
+}
+
+vector<Paso> o;
+o.push_back({anc, 0});                       // anc: first picture coded
+for (int a = anc; a < N - 1;) {              // towards the end
+  int b = min(N - 1, a + G);
+  o.push_back({b, 1}); orden(a, b, 2, o); a = b;
+}
+for (int a = anc; a > 0;) {                  // towards the beginning
+  int b = max(0, a - G);
+  o.push_back({b, 1}); orden(b, a, 2, o); a = b;
+}
+\end{lstlisting}
+
+\textbf{Entropy coding.} Listing~\ref{ls:bit} is the function that codes or decodes every bit, and implements equations (\ref{eq:mix}) and (\ref{eq:learn}). Listing~\ref{ls:cod} is the arithmetic coder that it calls. \texttt{ST}, \texttt{SQ} and \texttt{DIVT} are integer tables with $256\ln(p/(1-p))$, the logistic function and $65536/(k+1.6)$. The same code runs on both sides, so the probabilities never diverge.
+
+\begin{lstlisting}[caption={Mixing, coding and learning of one bit.},label=ls:bit,float=ht]
+int bit(int v, const int* cx, int n, int ws) {
+  int st[NC], s = 0;
+  auto& W = w[ws];
+  Pr* q[NC];
+  for (int i = 0; i < n; i++) {              // mix the contexts
+    q[i] = &t[i][cx[i] & 65535];
+    st[i] = ST[q[i]->p >> 4];                // 256 ln(p/(1-p))
+    s += (int)(((int64_t)W[i] * st[i]) >> 16);
+  }
+  s = cl(s, -2047, 2047);                    // cl(v, lo, hi) limits v
+  int p = sq(s);                             // logistic function
+  int k = (s + 2048) >> 7, f = (s + 2048) & 127;
+  Pr &A = ap[ws * 33 + k], &B = ap[ws * 33 + k + 1];
+  int pa = (A.p * (128 - f) + B.p * f) >> 7; // second table
+  int pf = cl((p + pa) >> 1, 32, 65504);
+  v = c.cod(v, pf);                          // code or decode the bit
+  int e = ((v << 16) - v) - p;
+  for (int i = 0; i < n; i++) {              // learn
+    W[i] += (st[i] * (e >> 3) + 4096) >> 13;
+    int g = q[i]->n;
+    q[i]->p = cl(q[i]->p + (((v ? 65535 : 0) - q[i]->p)
+                            * (DIVT[g] >> 4) >> 12), 16, 65519);
+    if (g < (i == 0 ? 120 : 60)) q[i]->n++;
+  }
+  Pr& U = f > 63 ? B : A;
+  U.p += ((v ? 65535 : 0) - U.p) >> 6;
+  return v;
+}
+\end{lstlisting}
+
+\begin{lstlisting}[caption={Arithmetic coder of 32 bits, used in both directions.},label=ls:cod,float=ht]
+int cod(int v, int p) {                      // p: probability of 1, 16 bits
+  uint32_t m = a + (uint32_t)(((uint64_t)(b - a) * p) >> 16);
+  if (dec) v = x <= m;
+  if (v) b = m; else a = m + 1;
+  while (!((a ^ b) >> 24)) {                 // the first byte is settled
+    if (dec) x = x << 8 | by(); else o.push_back(b >> 24);
+    a <<= 8;
+    b = b << 8 | 255;
+  }
+  return v;
+}
+\end{lstlisting}
+
+\textbf{Correction table.} Listing~\ref{ls:lut} is the index of equation~(\ref{eq:lut}). It needs only the sample and its four neighbours.
+
+\begin{lstlisting}[caption={Index in the table of 64 corrections.},label=ls:lut,float=ht]
+static inline int luti(const u8* p, int s) { // s: samples per row
+  int c = p[0];
+  int a = (p[-1] + p[1] + p[-s] + p[s] + 2) >> 2;
+  return (c >> 6) * 16 + cl(c - a, -7, 8) + 7;
+}
+\end{lstlisting}
+
+These listings were checked by putting them in place of the originals in the program, which then produced identical files.
+
+\FloatBarrier
+
+
+\section{Origin of the tools}
+\begin{table}[ht]\centering\small
+\caption{Origin and status of the tools. ``Possible third-party rights'' means that we know of standards or patents that describe the same or a similar method; it is not a legal opinion.}\label{o}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.1cm}@{}}\toprule Tool&Known origin&Status\\\midrule
+Integer cosine transform, hierarchical B frames, overlapped prediction, weighted prediction, deblocking&MPEG, H.263 and H.264 generations \cite{obmc}&Classical\\\addlinespace[3pt]
+Logistic mixing of contexts, arithmetic coding&PAQ family \cite{paq}; the author's NIB \cite{nib}. Patents exist on mixing two models in video coding&Classical idea, own implementation\\\addlinespace[3pt]
+Quadtree blocks up to 64, 35 intra modes, motion merging, quarter-sample filters&H.265 \cite{hevc}&Possible third-party rights\\\addlinespace[3pt]
+Rotation and zoom per block (off by default)&H.266 and AV1&Possible third-party rights\\\addlinespace[3pt]
+Copy inside the frame, residual without transform&Screen extensions of H.265&Possible third-party rights\\\addlinespace[3pt]
+Linear restoration filter, temporal filtering of references, noise synthesis&H.266 \cite{alf}, AV1 and SVT-AV1 \cite{av1,grain}&Possible third-party rights\\\addlinespace[3pt]
+Quality of each block by its reuse&Macroblock tree of x264 \cite{mbtree}&Known method, own implementation\\\addlinespace[3pt]
+Coding a group backwards&Reached by the author on his own; Google had described the same choice \cite{rev}&Independent idea\\\addlinespace[3pt]
+Starting from a middle picture&Suggested by a language model; described earlier \cite{key}&Classical\\\addlinespace[3pt]
+Corrected copy as an extra reference&Close to weighted prediction in H.264 with a repeated reference \cite{wp}&Integration by the author\\\addlinespace[3pt]
+64-entry correction table fitted to each video&Related to trained look-up tables in the loop \cite{lut}, which are fixed and far larger&Variant by the author\\\addlinespace[3pt]
+Choice of cleaning strength by trial encodings&Trial encoding is a general practice&Integration by the author\\\addlinespace[3pt]\bottomrule
+\end{tabularx}\end{table}
+
+\textbf{Contributions of the author.} They are (i) an independent and compact implementation whose decoder, in spite of context mixing, runs faster than real time at this resolution; (ii) the trial of five cleaning strengths with an exchange rate measured on the same video; (iii) the variant of the correction table, with 64 entries, fitted by the encoder to every 32 frames; (iv) the observation that a light-corrected picture helps as an additional reference and harms as a replacement; and (v) the measurements. The author reached the idea of coding backwards on his own, before finding that Google had described it \cite{rev}. A language model suggested the central picture, the table and the light correction. Other precedents may exist.
+
+\textbf{Patent and attribution notice.} Commercial use of any complete codec requires an independent analysis of freedom to operate. None was made here. Writing the code independently does not remove third-party rights, and this publication grants no licence to them. The author's code is released under the PolyForm Noncommercial License 1.0.0, and commercial licences for the author's own work are available separately.
+
+\section{Measurements}
+\textbf{Short clips.} Seven clips of 48 to 97 frames, from $640\times360$ to $1280\times720$, were used during development: camera, game, synthetic and night material. Some came from files that were already compressed. Two more were recorded by hand with a phone and reduced to $576\times1024$ and 49 frames. They were not used to choose parameters, although results of earlier versions on them were known. They are private and are not distributed. The references were x264 \emph{slow} and x265 \emph{slow}, both tuned for PSNR, and SVT-AV1 1.7 preset 4 tuned for PSNR. Sizes are average differences between rate and PSNR-Y curves \cite{bd}, with four quality points for our codec and five for the others. In every run, a separate decoder process reproduced the encoder's pictures exactly.
+
+\begin{table}[ht]\centering\small
+\caption{Size at equal luma PSNR, with H.264 set to 100. Lower is better.}\label{t}
+\begin{tabular}{@{}lrrrr@{}}\toprule Clip&H.264&H.265&\textbf{Pirolo 2.0}&AV1\\\midrule
+Surveillance&100&88&\textbf{56}&49\\
+City&100&74&\textbf{51}&38\\
+Game&100&77&\textbf{59}&41\\
+Fixed camera&100&84&\textbf{61}&51\\
+Storm&100&47&\textbf{24}&22\\
+Car&100&79&\textbf{80}&69\\
+Pedestrians&100&74&\textbf{68}&59\\
+\emph{Mean, tuning clips}&100&75&\textbf{57}&47\\
+\midrule
+Phone 1&100&71&\textbf{65}&52\\
+Phone 2&100&54&\textbf{34}&41\\
+\emph{Mean, unseen clips}&100&62&\textbf{50}&47\\
+\bottomrule\end{tabular}\end{table}
+
+Pirolo 2.0 was smaller than H.264 in the nine clips and smaller than H.265 in eight. In the car clip it was about one point larger than H.265, and in the pedestrian clip and the first phone recording the advantage was of five or six points. It was smaller than AV1 only in the second phone recording. The averages depend strongly on which clips are chosen: the same program gives 24 in one clip and 80 in another.
+
+\textbf{A complete scene.} The second test is 60 seconds of the open film \emph{Sintel} \cite{sintel}: 1440 frames of $1920\times818$ at 24 frames per second, with a chase through a market, close faces, rooftops and flying creatures at sunset, and many changes of camera. Our source was an H.264 file of about 4.2~Mbit/s, so its own losses are part of the reference. We used the fast setting, which skips the trial encodings and the split into rectangles. The file has 40 segments and 9\,776\,802 bytes (1304~kbit/s). Encoding took about 20 minutes on two cores. The program decoded it at 63 frames per second on the same two cores. With a two-pass encoding of the same size, x264 \emph{slow} without PSNR tuning reached 37.72~dB, against 41.17~dB. Table~\ref{s} gives the size that each codec needs for the quality of our file, and Figure~\ref{f} shows details.
+
+\begin{table}[ht]\centering\small
+\caption{The 60-second scene at the PSNR-Y of our file (41.17~dB). Sizes of the other codecs are interpolated between two or three encodings.}\label{s}
+\begin{tabular}{@{}lrr@{}}\toprule Codec&MB&H.264 = 100\\\midrule
+H.264 (x264 slow)&12.8&100\\
+\textbf{Pirolo 2.0, fast setting}&\textbf{9.8}&\textbf{76}\\
+H.265 (x265 slow)&9.5&74\\
+AV1 (SVT-AV1 preset 4)&7.2&56\\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[ht]\centering\includegraphics[width=\textwidth]{det.jpg}\caption{Details of $560\times360$ samples. Left: source. Centre: Pirolo 2.0. Right: x264 \emph{slow}, two passes, same file size. Frames from \emph{Sintel}, \copyright{} Blender Foundation, CC BY 3.0, recompressed.}\label{f}\end{figure}
+
+\textbf{Independent runs of an earlier version.} The author also had version 0.3 tested by another AI model on private phone recordings, with separate scripts. On four dark clips of at most $512$ lines its average size was 1\% below that of AV1 and 33\% below that of H.265. On a recording at $3840\times2160$, with 17 frames and the automatic cleaning disabled, it was 63\% below H.264 but 66\% \emph{above} H.265 and 3.6 times the size of AV1. Version 0.3 had no blocks larger than 32 samples. We have not repeated the 4K test with this version, so the disadvantage at high resolution should be considered open.
+
+\textbf{Playback.} The decoder was compiled to WebAssembly without changes to its logic. It rebuilt the 1440 frames of the scene exactly as the native program did, at 23.6 frames per second on one core of a virtual server. The player decodes several segments at once.
+
+\section{Limitations}
+Nine short clips and one scene cannot represent video in general, and seven of the clips influenced the design. PSNR does not measure what people see, and only the author has judged the pictures by eye. The codec handles only 8-bit video and has no rate control. A damaged segment is detected only when its data become impossible, and it is then lost. The browser decoder needs about 360~MB of memory per segment at this resolution. The codec should not be used for the only copy of a recording.
+
+\section{Conclusion}
+A compact codec written from scratch, with slow encoding, was smaller than H.264 in every test of this version and smaller than H.265 in eight of nine short clips. In a complete scene, with the fast setting, it was slightly larger than H.265. AV1 is still ahead in most cases. The most useful single lesson was to clean the reference pictures by looking ahead, and to let the encoder decide how much. The next steps are tests at 4K, 10-bit video, and viewing tests with more people.
+
+\section*{Declarations}
+\textbf{Code and data.} The C++17 code, the player, scripts and results accompany this deposit. \textbf{Funding and competing interests.} No external funding. The author offers commercial licences for the code. \textbf{Use of AI.} The author carried out development and cross-testing with agentic AI (Claude, Anthropic) and other models, and is responsible for the content.
+
+\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{1pt}
+\bibitem{vll} A. S. Pirolo, ``VLL: Very Low Latency,'' Zenodo, 2026. \href{https://doi.org/10.5281/zenodo.25777495}{10.5281/zenodo.25777495}
+\bibitem{nib} A. S. Pirolo, NIB lossless compressor, Zenodo, 2026. \href{https://doi.org/10.5281/zenodo.25739588}{10.5281/zenodo.25739588}
+\bibitem{hevc} G. J. Sullivan, J.-R. Ohm, W.-J. Han, T. Wiegand, ``Overview of the High Efficiency Video Coding (HEVC) Standard,'' \emph{IEEE Trans. Circuits Syst. Video Technol.} 22(12), 1649--1668, 2012.
+\bibitem{av1} Y. Chen et al., ``An Overview of Core Coding Tools in the AV1 Video Codec,'' \emph{Picture Coding Symposium}, 41--45, 2018.
+\bibitem{paq} M. Mahoney, ``Adaptive Weighing of Context Models for Lossless Data Compression,'' Florida Institute of Technology, Technical Report CS-2005-16, 2005.
+\bibitem{mbtree} J. Garrett-Glaser, ``A novel macroblock-tree algorithm for high-performance optimization of dependent video coding in H.264/AVC,'' technical report, x264 project, 2009.
+\bibitem{obmc} M. T. Orchard, G. J. Sullivan, ``Overlapped block motion compensation: an estimation-theoretic approach,'' \emph{IEEE Trans. Image Process.} 3(5), 693--699, 1994.
+\bibitem{wp} J. M. Boyce, ``Weighted prediction in the H.264/MPEG AVC video coding standard,'' \emph{IEEE Int. Symp. on Circuits and Systems}, 2004.
+\bibitem{alf} C.-Y. Tsai et al., ``Adaptive loop filtering for video coding,'' \emph{IEEE J. Sel. Topics Signal Process.} 7(6), 934--945, 2013.
+\bibitem{rev} Y. Liu, D. Chen, Y. Xu, ``Compressing groups of video frames using reversed ordering,'' US patent 10,412,383 B2, Google LLC. \url{https://patents.google.com/patent/US10412383}
+\bibitem{key} D. B. Kita, T.-Y. B. Yang, D. SeLegue, ``Efficient use of keyframes in video compression,'' US patent 7,426,306 B1, 2008.
+\bibitem{lut} Z. Li, J. Li, Y. Li, L. Li, D. Liu, F. Wu, ``In-Loop Filtering via Trained Look-Up Tables,'' 2024. \href{https://arxiv.org/abs/2407.10926}{arXiv:2407.10926}
+\bibitem{grain} A. Norkin, ``Film grain synthesis in AV1,'' 2019. \url{https://norkin.org/research/film_grain/}
+\bibitem{bd} G. Bjøntegaard, ``Calculation of average PSNR differences between RD-curves,'' ITU-T VCEG-M33, 2001.
+\bibitem{sintel} Blender Foundation, \emph{Sintel}, open film, 2010, CC BY 3.0. \url{https://durian.blender.org}
+\end{thebibliography}
+\end{document}

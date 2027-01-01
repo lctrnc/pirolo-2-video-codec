@@ -1,7 +1,7 @@
-# Compares the integer tables in pirolo2.cpp with the formulas of Section 3 of the paper. Run from the release folder.
+# Compares the integer tables in pir.cpp with the formulas of Section 3 of the paper. Run from the release folder.
 import re,math
 import numpy as np
-s=open('code/pirolo2.cpp').read()
+s=open('code/pir.cpp').read()
 def T(n):return np.array([int(x) for x in re.search(r'T_'+n+r'\[\d+\]=\{([^}]*)\}',s)[1].split(',')])
 def taps(n,f):
     x=np.arange(n)-(n/2-1)-f;w=np.where(abs(x)<n/2,np.sinc(x)*np.cos(np.pi*x/n),0);o=np.rint(64*w/w.sum()).astype(int);o[o.argmax()]+=64-o.sum();return o
